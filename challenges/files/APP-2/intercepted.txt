@@ -1,4 +1,0 @@
-# 내부 메신저에서 가로챈 "암호화된" 메시지
-# 개발자 메모: "base64 → hex → 알파벳 13칸 밀기 순으로 풀면 됨"
-
-NDE1MDQ2N2I3MjYxNzA2MjcxNzY2MTc0NWY3NjY2NWY2MTYyNjc1ZjcyNjE3MDY1NmM2MzY3NzY2MjYxN2Q=

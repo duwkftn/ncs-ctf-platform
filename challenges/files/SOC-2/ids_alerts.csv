@@ -1,7 +1,0 @@
-alert_id,time,src_ip,signature,uri
-A01,2026-11-18 16:02:11,192.0.2.77,WEB-ATTACK SQL Injection (OR 1=1),/board/view.php?id=1%27%20OR%20%271%27=%271
-A02,2026-11-18 16:05:40,198.51.100.23,WEB-ATTACK Path Traversal,/download.php?file=../../../../etc/shadow
-A03,2026-11-18 16:09:02,203.0.113.88,WEB-ATTACK SQL Injection (UNION SELECT),/board/view.php?id=-1%20UNION%20SELECT%20id,passwd,3%20FROM%20member--
-A04,2026-11-18 16:12:30,192.0.2.77,WEB-ATTACK XSS (script tag),/search.php?q=%3Cscript%3Ealert(1)%3C/script%3E
-A05,2026-11-18 16:15:47,203.0.113.88,WEB-ATTACK Path Traversal,/download.php?file=../../../../etc/passwd
-A06,2026-11-18 16:20:05,192.0.2.200,WEB-ATTACK SQL Injection (SLEEP),/board/view.php?id=812%20AND%20SLEEP(5)

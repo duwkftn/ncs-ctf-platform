@@ -1,7 +1,0 @@
-id,system,copies(원본 포함),media,offsite
-BK-01,회원 DB,3,disk|tape,yes (원격 IDC 테이프)
-BK-02,그룹웨어,3,disk,yes (클라우드 스토리지)
-BK-03,결제 서버,4,disk|cloud,yes (클라우드 스토리지)
-BK-04,개발 Git,3,disk|tape,yes (본사 금고 → 원격 IDC 주 1회 이송)
-BK-05,사내 위키,2,disk|cloud,yes (클라우드 스토리지)
-BK-06,회계 시스템,3,disk|tape,no (테이프를 같은 전산실 랙에 보관)

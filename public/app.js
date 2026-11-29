@@ -1,310 +1,404 @@
-// 화면: 참가자(로그인·팀·문제·순위·내 팀) / 관리자(대회 설정·문제 통계·제출 기록·NCS 성취)
+// 화면: 학번 로그인 → 능력단위 선택 → 풀이(30초 자동 저장) → 제출 → 결과·오답 노트 / 교수 채점·정답률
 (function () {
   'use strict';
+  const AUTOSAVE_MS = 30000;
   const app = document.getElementById('app');
-  const nav = document.getElementById('nav');
+  const who = document.getElementById('who');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const fmt = (t) => (t == null ? '-' : new Date(t).toLocaleString('ko-KR', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-  const toLocalInput = (iso) => { if (!iso) return ''; const d = new Date(iso); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
-  const dur = (ms) => { ms = Math.max(0, ms); const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return `${h}시간 ${String(m).padStart(2, '0')}분 ${String(s % 60).padStart(2, '0')}초`; };
-  // 문제 설명: 문단·`코드`·**굵게**만 지원 (나머지는 그대로 이스케이프)
-  const md = (t) => esc(t).split(/\n{2,}/).map((p) => `<p>${p.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>')}</p>`).join('');
+  const pct = (x) => (x == null ? '-' : Math.round(x * 100) + '%');
+  const time = (iso) => (iso ? new Date(iso).toLocaleString('ko-KR', { hour12: false }) : '-');
   let me = { role: null };
-  let timers = [];
-  const every = (fn, ms) => { fn(); timers.push(setInterval(fn, ms)); };
+  let cleanup = null;
 
+  // ── API ─────────────────────────────────────────────
   async function raw(method, path, body) {
     if (window.__API__) return window.__API__(method, path, body);
-    const r = await fetch(path, { method, credentials: 'same-origin', headers: body !== undefined ? { 'Content-Type': 'application/json' } : {}, body: body !== undefined ? JSON.stringify(body) : undefined });
+    const r = await fetch(path, {
+      method, credentials: 'same-origin',
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
     const type = r.headers.get('content-type') || '';
     if (type.includes('application/json')) return { status: r.status, json: await r.json() };
-    const fm = /filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') || '');
+    const cd = r.headers.get('content-disposition') || '';
+    const fm = /filename\*=UTF-8''([^;]+)/.exec(cd);
     return { status: r.status, text: await r.text(), filename: fm ? decodeURIComponent(fm[1]) : null };
   }
   async function call(method, path, body) {
     const r = await raw(method, path, body);
-    if (r.status === 401 && !/login$/.test(path)) { me = { role: null }; renderNav(); location.hash = path.includes('/admin/') ? '#/admin/login' : '#/login'; throw new Error('로그인이 필요합니다'); }
-    if (r.status >= 400) { const e = new Error((r.json && r.json.error) || '요청 실패 (' + r.status + ')'); e.data = r.json; e.status = r.status; throw e; }
+    if (r.status === 401 && !/login$/.test(path)) { me = { role: null }; location.hash = path.includes('/prof/') ? '#/prof/login' : '#/login'; throw new Error('로그인이 필요합니다'); }
+    if (r.status >= 400) throw new Error((r.json && r.json.error) || '요청 실패 (' + r.status + ')');
     return r.json !== undefined ? r.json : r;
   }
   function download(text, filename, type) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/plain;charset=utf-8' }));
-    a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+    a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/markdown;charset=utf-8' }));
+    a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
-  function fail(e) { app.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p><a href="#/">처음으로</a></div>`; }
-  function setWidths(root) { root.querySelectorAll('[data-w]').forEach((el) => { el.style.width = Math.max(0, Math.min(100, Number(el.dataset.w))) + '%'; }); }
-
-  function renderNav() {
-    const h = location.hash;
-    const link = (href, label) => `<a href="${href}" class="${h.startsWith(href) ? 'on' : ''}">${label}</a>`;
-    if (me.role === 'player') nav.innerHTML = `${link('#/challenges', '문제')}${link('#/scoreboard', '순위')}${link('#/team', '내 팀')}<span class="who">${esc(me.nickname)}${me.team ? ` · ${esc(me.team.name)}` : ''}</span><button type="button" data-act="logout">로그아웃</button>`;
-    else if (me.role === 'admin') nav.innerHTML = `${link('#/admin/overview', '운영')}${link('#/admin/subs', '제출 기록')}${link('#/admin/ncs', 'NCS 성취')}${link('#/scoreboard', '순위(실시간)')}<span class="who">관리자</span><button type="button" data-act="logout">로그아웃</button>`;
-    else nav.innerHTML = '';
+  function setBars(root) {
+    root.querySelectorAll('[data-w]').forEach((el) => { el.style.width = Math.max(0, Math.min(100, Number(el.dataset.w))) + '%'; });
+    root.querySelectorAll('[data-left]').forEach((el) => { el.style.left = Number(el.dataset.left) + '%'; });
   }
-  nav.addEventListener('click', async (e) => {
+  const bar = (rate, th) => `<div class="bar" role="img" aria-label="정답률 ${pct(rate)}"><i data-w="${rate == null ? 0 : rate * 100}"></i>${th != null ? `<span class="th" data-left="${th * 100}"></span>` : ''}</div>`;
+  function fail(e) { app.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p><a href="#/">처음으로</a></div>`; }
+
+  function renderWho() {
+    // 14장: 종합 점검과 CTF를 오가는 메뉴
+    const mode = (a, b) => `<nav class="modes" aria-label="모드"><a href="${a}" class="${location.hash.startsWith('#/ctf') ? '' : 'on'}">종합 점검</a><a href="${b}" class="${location.hash.startsWith('#/ctf') ? 'on' : ''}">CTF</a></nav>`;
+    if (me.role === 'student') who.innerHTML = `${mode('#/units', '#/ctf')}학번 <b>${esc(me.sid)}</b> <button type="button" data-act="logout">로그아웃</button>`;
+    else if (me.role === 'prof') who.innerHTML = `${mode('#/prof', '#/ctf/admin')}교수 <button type="button" data-act="logout">로그아웃</button>`;
+    else who.innerHTML = '';
+  }
+  who.addEventListener('click', async (e) => {
     if (e.target.dataset.act !== 'logout') return;
+    if (cleanup) { await cleanup(); cleanup = null; }
     await call('POST', '/api/logout', {});
-    me = { role: null }; renderNav(); location.hash = '#/login';
+    me = { role: null }; renderWho(); location.hash = '#/login';
   });
 
+  // ── 라우터 ───────────────────────────────────────────
   async function route() {
-    timers.forEach(clearInterval); timers = [];
-    const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-    renderNav();
+    if (cleanup) { const c = cleanup; cleanup = null; try { await c(); } catch (e) { /* 무시 */ } }
+    const h = location.hash.replace(/^#/, '') || '/';
+    const parts = h.split('/').filter(Boolean);
     try {
-      if (!parts.length) { location.replace(me.role === 'admin' ? '#/admin/overview' : me.role === 'player' ? (me.team ? '#/challenges' : '#/team') : '#/login'); return; }
-      if (parts[0] === 'login') return viewLogin();
-      if (parts[0] === 'admin') {
-        if (parts[1] === 'login') return viewAdminLogin();
-        if (me.role !== 'admin') { location.replace('#/admin/login'); return; }
-        if (parts[1] === 'subs') return await viewSubs();
-        if (parts[1] === 'ncs') return await viewNcs();
-        return await viewOverview();
+      if (h === '/') {
+        location.replace(me.role === 'prof' ? '#/prof' : me.role === 'student' ? '#/units' : '#/login');
+        return;
       }
-      if (parts[0] === 'scoreboard' && me.role) return await viewScoreboard();
-      if (me.role !== 'player') { location.replace('#/login'); return; }
-      if (parts[0] === 'team') return await viewTeam();
-      if (!me.team) { location.replace('#/team'); return; }
-      if (parts[0] === 'challenges') return await viewChallenges();
-      if (parts[0] === 'c') return await viewChallenge(parts[1]);
+      if (parts[0] === 'login') return viewLogin();
+      if (parts[0] === 'ctf') {
+        if (!me.role) { location.replace('#/login'); return; }
+        renderWho();
+        return await window.CTF.route(parts.slice(1), { me, app, call, raw, esc, download, time, fail, setCleanup: (fn) => { cleanup = fn; } });
+      }
+      renderWho();
+      if (parts[0] === 'prof') {
+        if (parts[1] === 'login') return viewProfLogin();
+        if (me.role !== 'prof') { location.replace('#/prof/login'); return; }
+        if (parts[1] === 'grade') return await viewGrade(parts[2]);
+        if (parts[1] === 'stats') return await viewStats(parts[2]);
+        return await viewProfHome();
+      }
+      if (me.role !== 'student') { location.replace('#/login'); return; }
+      if (parts[0] === 'units') return await viewUnits();
+      if (parts[0] === 'solve') return await viewSolve(parts[1]);
+      if (parts[0] === 'result') return await viewResult(parts[1]);
       location.replace('#/');
-    } catch (e) {
-      if (e.data && e.data.needTeam) { location.replace('#/team'); return; }
-      fail(e);
-    }
+    } catch (e) { fail(e); }
+    finally { app.focus({ preventScroll: true }); }
   }
   window.addEventListener('hashchange', route);
 
-  // 대회 상태 줄
-  function phaseBar(cfg, phase) {
-    const el = document.createElement('div');
-    el.className = 'phase';
-    const tick = () => {
-      const t = Date.now(), s = cfg.start ? Date.parse(cfg.start) : null, e = cfg.end ? Date.parse(cfg.end) : null, f = cfg.freeze ? Date.parse(cfg.freeze) : null;
-      let txt;
-      if (s && t < s) txt = `<span class="badge warn">시작 전</span> 시작까지 ${dur(s - t)}`;
-      else if (e && t >= e) txt = '<span class="badge">대회 종료</span> 제출이 닫혔습니다';
-      else txt = `<span class="badge ok">진행 중</span> ${e ? `종료까지 ${dur(e - t)}` : '종료 시각 미정'}${f ? (t >= f ? ' · <span class="badge bad">순위표 동결</span>' : ` · 동결까지 ${dur(f - t)}`) : ''}`;
-      el.innerHTML = txt;
-    };
-    every(tick, 1000);
-    return el;
-  }
-
-  // ── 로그인·팀 ────────────────────────────────────────
+  // ── 로그인 ───────────────────────────────────────────
   function viewLogin() {
-    app.innerHTML = `<form class="card narrow" id="f"><h1>NCS CTF 참가</h1>
-      <p class="muted small">학번으로 들어갑니다. 처음이면 순위표에 보일 닉네임을 정하세요.</p>
-      <label for="sid">학번</label><input id="sid" inputmode="numeric" autocomplete="username" required pattern="\\d{8,10}" placeholder="${window.DEMO ? '예: 20269999' : '숫자 8~10자리'}">
-      <div id="nickRow" hidden><label for="nick">닉네임 (2~16자)</label><input id="nick" maxlength="16"></div>
-      <div class="row"><button class="primary" type="submit">입장</button><span class="spacer"></span><a href="#/admin/login" class="small">관리자</a></div>
+    app.innerHTML = `<form class="card narrow" id="f">
+      <h1>학번 로그인</h1>
+      <p class="muted small">능력단위별 종합 점검입니다. 풀이는 30초마다 자동 저장됩니다.</p>
+      <label for="sid">학번</label>
+      <input id="sid" inputmode="numeric" autocomplete="username" required pattern="\\d{8,10}" placeholder="${window.DEMO ? '예: 20260001' : '숫자 8~10자리'}">
+      <div class="row"><button class="primary" type="submit">시작</button><span class="spacer"></span><a href="#/prof/login" class="small">교수 화면</a></div>
       <p class="err" id="msg" role="alert"></p></form>`;
     const f = document.getElementById('f');
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const body = { studentId: f.sid.value.trim() };
-      if (!document.getElementById('nickRow').hidden) body.nickname = f.nick.value.trim();
-      try { me = await call('POST', '/api/login', body); location.hash = me.team ? '#/challenges' : '#/team'; }
-      catch (err) {
-        if (err.data && err.data.needNickname) { document.getElementById('nickRow').hidden = false; f.nick.focus(); }
-        document.getElementById('msg').textContent = err.message;
-      }
+      try { me = await call('POST', '/api/login', { studentId: f.sid.value.trim() }); renderWho(); location.hash = '#/units'; }
+      catch (err) { document.getElementById('msg').textContent = err.message; }
     });
     f.sid.focus();
   }
-  function viewAdminLogin() {
-    app.innerHTML = `<form class="card narrow" id="f"><h1>관리자 로그인</h1>
-      <label for="pw">비밀번호</label><input id="pw" type="password" autocomplete="current-password" required ${window.DEMO ? 'placeholder="데모: demo"' : ''}>
-      <div class="row"><button class="primary" type="submit">로그인</button><span class="spacer"></span><a href="#/login" class="small">참가자</a></div>
+  function viewProfLogin() {
+    app.innerHTML = `<form class="card narrow" id="f">
+      <h1>교수 로그인</h1>
+      <label for="pw">비밀번호</label>
+      <input id="pw" type="password" autocomplete="current-password" required ${window.DEMO ? 'placeholder="데모: demo"' : ''}>
+      <div class="row"><button class="primary" type="submit">로그인</button><span class="spacer"></span><a href="#/login" class="small">학생 로그인</a></div>
       <p class="err" id="msg" role="alert"></p></form>`;
     const f = document.getElementById('f');
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      try { await call('POST', '/api/admin/login', { password: f.pw.value }); me = await call('GET', '/api/me'); location.hash = '#/admin/overview'; }
+      try { me = await call('POST', '/api/prof/login', { password: f.pw.value }); renderWho(); location.hash = '#/prof'; }
       catch (err) { document.getElementById('msg').textContent = err.message; }
     });
     f.pw.focus();
   }
-  async function viewTeam() {
-    me = await call('GET', '/api/me'); renderNav();
-    if (!me.team) {
-      app.innerHTML = `<h1>팀</h1><p class="muted">팀으로 참가합니다(최대 ${me.config.teamMax}명). 혼자 하려면 1인 팀을 만드세요.</p>
-        <div class="grid2"><form class="card" id="cf"><h2>팀 만들기</h2><label for="tn">팀 이름 (2~20자)</label><input id="tn" maxlength="20" required><button class="primary" type="submit">만들기</button></form>
-        <form class="card" id="jf"><h2>팀 참가</h2><label for="jc">참가 코드 (6자)</label><input id="jc" maxlength="6" required autocomplete="off"><button class="primary" type="submit">참가</button></form></div>
-        <p class="err" id="msg" role="alert"></p>`;
-      const go = (path, body) => async (e) => { e.preventDefault(); try { me = await call('POST', path, body()); location.hash = '#/challenges'; } catch (err) { document.getElementById('msg').textContent = err.message; } };
-      document.getElementById('cf').addEventListener('submit', go('/api/team/create', () => ({ name: document.getElementById('tn').value })));
-      document.getElementById('jf').addEventListener('submit', go('/api/team/join', () => ({ code: document.getElementById('jc').value })));
-      return;
-    }
-    const t = await call('GET', '/api/team');
-    app.innerHTML = `<h1>${esc(t.team.name)}</h1>
-      <div class="card row"><div><div class="muted small">팀 점수</div><div class="big">${t.score}</div></div>
-        <div><div class="muted small">참가 코드 (팀원에게 알려 주기)</div><div class="code-box">${esc(t.team.code)}</div></div>
-        <div><div class="muted small">팀원</div>${t.team.members.map((m) => `<span class="badge">${esc(m.nickname)}</span>`).join(' ')}</div>
-        <span class="spacer"></span>${!t.solves.length && !t.unlocks.length ? '<button type="button" id="leave">팀 나가기</button>' : ''}</div>
-      <h2>능력단위별 해결</h2>
-      <div class="card">${t.byUnit.map((u) => `<div class="unit-row"><span>${esc(u.name)}</span><div class="bar"><i data-w="${u.total ? (u.solved / u.total) * 100 : 0}"></i></div><span class="small">${u.solved} / ${u.total}</span></div>`).join('')}</div>
-      <h2>푼 문제 <span class="badge">${t.solves.length}</span></h2>
-      ${t.solves.length ? `<div class="table-wrap"><table><tr><th>시각</th><th>문제</th><th>능력단위</th><th>푼 사람</th><th>현재 점수</th></tr>${t.solves.map((s) => `<tr><td>${fmt(s.at)}</td><td><a href="#/c/${s.cid}">${esc(s.cid)} ${esc(s.title)}</a></td><td>${esc(s.unit)}</td><td>${esc(s.by)}</td><td>${s.value}</td></tr>`).join('')}</table></div>` : '<p class="muted">아직 없습니다.</p>'}
-      ${t.unlocks.length ? `<h2>연 힌트</h2><p class="small">${t.unlocks.map((x) => `${esc(x.cid)} ${esc(x.hid)} −${x.cost} (${esc(x.by)})`).join(' · ')}</p>` : ''}`;
-    setWidths(app);
-    const lv = document.getElementById('leave');
-    if (lv) lv.addEventListener('click', async () => { if (!confirm('팀을 나갈까요?')) return; me = await call('POST', '/api/team/leave', {}); route(); });
+
+  // ── 능력단위 선택 ────────────────────────────────────
+  const STATUS = { none: ['미응시', ''], draft: ['풀이 중', 'warn'], submitted: ['채점 중', 'warn'], graded: ['채점 완료', 'ok'] };
+  async function viewUnits() {
+    const units = await call('GET', '/api/units');
+    app.innerHTML = `<h1>능력단위 선택</h1><p class="muted">능력단위마다 한 번 제출할 수 있습니다.</p>
+      <div class="grid">${units.map((u) => {
+        const [label, cls] = STATUS[u.status];
+        const btn = u.status === 'none' ? `<a class="btn primary" href="#/solve/${u.id}">풀기</a>`
+          : u.status === 'draft' ? `<a class="btn primary" href="#/solve/${u.id}">이어서 풀기</a>`
+          : `<a class="btn" href="#/result/${u.id}">결과·오답 노트</a>`;
+        const score = u.total ? `<div><span class="score-big">${u.total.score}</span> / ${u.total.max}${u.total.pendingMax ? ` <span class="badge warn">서술형 ${u.total.pendingMax}점 확정 대기</span>` : ''}</div>` : '';
+        return `<div class="card"><div class="row"><b>${esc(u.name)}</b><span class="spacer"></span><span class="badge ${cls}">${label}</span></div>
+          <div class="muted small">${u.itemCount}개 항목 · ${u.max}점${u.savedAt ? ` · 마지막 저장 ${time(u.savedAt)}` : ''}</div>${score}<div>${btn}</div></div>`;
+      }).join('')}</div>`;
   }
 
-  // ── 문제 ─────────────────────────────────────────────
-  const DIFF = { 쉬움: 'ok', 보통: 'warn', 어려움: 'bad' };
-  async function viewChallenges() {
-    const r = await call('GET', '/api/challenges');
-    app.innerHTML = '<h1>문제</h1>';
-    app.appendChild(phaseBar(me.config, r.phase));
-    const wrap = document.createElement('div');
-    wrap.className = 'units';
-    wrap.innerHTML = r.units.map((u) => `<section class="unit"><h2>${esc(u.name)}</h2>${u.challenges.map((c) => `
-      <a class="chal ${c.solved ? 'solved' : ''}" href="#/c/${c.id}">
-        <div class="row"><b>${esc(c.title)}</b><span class="spacer"></span><span class="pts">${c.value}</span></div>
-        <div class="row small"><span class="badge ${DIFF[c.difficulty]}">${c.difficulty}</span><span class="muted">${esc(c.id)} · ${c.solves}팀 해결</span>${c.solved ? '<span class="badge ok">✔ 해결</span>' : ''}</div>
-        ${c.firstBlood ? `<div class="small muted">🩸 ${esc(c.firstBlood.team)}</div>` : ''}</a>`).join('')}</section>`).join('');
-    app.appendChild(wrap);
+  // ── 풀이 ─────────────────────────────────────────────
+  function blankPrompt(it, ans) {
+    return esc(it.prompt).replace(/\{\{(\w+)\}\}/g, (m, id) =>
+      `<input class="blank" data-item="${it.id}" data-blank="${id}" aria-label="${it.id} 빈칸 ${id}" autocomplete="off" maxlength="200" value="${esc((ans && ans[id]) || '')}">`);
   }
-  async function viewChallenge(cid) {
-    const c = await call('GET', '/api/challenges/' + encodeURIComponent(cid));
-    const b = c.book;
-    app.innerHTML = `<p><a href="#/challenges">← 문제 목록</a></p>
-      <article class="card">
-        <div class="row"><h1>${esc(c.title)}</h1><span class="spacer"></span><span class="pts big">${c.value}</span></div>
-        <div class="row small"><span class="badge ${DIFF[c.difficulty]}">${c.difficulty}</span><span class="badge">${esc(c.unit)}</span><span class="muted">${esc(c.id)} · ${c.solves}팀 해결 · 처음 ${c.initial}점에서 해결 팀이 늘수록 내려감</span></div>
-        <p class="small muted">수행준거(요약): ${esc(c.criteria)}</p>
-        <div class="desc">${md(c.description)}</div>
-        ${c.files.length ? `<h2>파일</h2><div class="row">${c.files.map((f) => `<button type="button" class="file" data-file="${esc(f)}">⬇ ${esc(f)}</button>`).join('')}</div>` : ''}
-        <h2>힌트</h2>
-        ${c.hints.length ? c.hints.map((h) => h.unlocked ? `<div class="hint open">💡 ${md(h.text)}</div>` : `<div class="hint"><button type="button" data-hint="${h.id}">힌트 ${h.id.slice(1)} 열기 (−${h.cost}점)</button></div>`).join('') : '<p class="muted small">없음</p>'}
-        <h2>플래그 제출</h2>
-        ${c.solved ? `<p class="badge ok">✔ ${esc(c.solved.by)}님이 ${fmt(c.solved.at)}에 풀었습니다</p>`
-          : `<form id="ff" class="row"><input id="flag" placeholder="NCS{...}" autocomplete="off" maxlength="200" class="grow" aria-label="플래그"><button class="primary" type="submit" ${c.phase !== 'running' ? 'disabled' : ''}>제출</button></form>
-             <p class="small muted" id="left">${c.cooldown.waitMs ? `오답이 많아 ${Math.ceil(c.cooldown.waitMs / 1000)}초 기다려야 합니다` : `1분 안에 오답 ${c.cooldown.left}번 더 낼 수 있습니다`}</p>`}
-        <p id="res" role="status"></p>
-        <div class="refs">📗 『${esc(b.title)}』 ${b.chapter}장 ${esc(b.chapterTitle)}${b.page ? ` p.${b.page}` : ''}${b.url ? ` · <a href="${esc(b.url)}" target="_blank" rel="noopener">${b.chapter}장 실습 도구 열기 ↗</a>` : ''}</div>
-      </article>`;
-    app.querySelectorAll('[data-file]').forEach((btn) => btn.addEventListener('click', async () => {
-      const r = await raw('GET', `/api/files/${c.id}/${encodeURIComponent(btn.dataset.file)}`);
-      if (r.status !== 200) { alert((r.json && r.json.error) || '내려받기 실패'); return; }
-      download(r.text, r.filename || btn.dataset.file);
-    }));
-    app.querySelectorAll('[data-hint]').forEach((btn) => btn.addEventListener('click', async () => {
-      const h = c.hints.find((x) => x.id === btn.dataset.hint);
-      if (!confirm(`힌트를 열면 팀 점수에서 ${h.cost}점이 빠집니다. 열까요?`)) return;
-      try { await call('POST', `/api/challenges/${c.id}/hints/${h.id}`, {}); viewChallenge(cid); } catch (e) { alert(e.message); }
-    }));
-    const ff = document.getElementById('ff');
-    if (ff) ff.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const res = document.getElementById('res');
-      try {
-        const r = await call('POST', `/api/challenges/${c.id}/submit`, { flag: document.getElementById('flag').value });
-        if (r.correct) { res.innerHTML = `<span class="badge ok big">${esc(r.message)}</span>`; setTimeout(() => viewChallenge(cid), 1200); }
-        else { res.innerHTML = `<span class="badge bad">${esc(r.message)}</span>`; document.getElementById('left').textContent = `1분 안에 오답 ${r.cooldown.left}번 더 낼 수 있습니다`; }
-      } catch (err) { res.innerHTML = `<span class="badge bad">${esc(err.message)}</span>`; }
-    });
-  }
+  async function viewSolve(unitId) {
+    const u = await call('GET', '/api/units/' + encodeURIComponent(unitId));
+    if (u.submitted) { location.replace('#/result/' + unitId); return; }
+    const draft = u.draft || {};
+    app.innerHTML = `<div class="sticky row"><div><h1>${esc(u.name)}</h1><span class="muted small">${u.items.length}개 항목 · ${u.max}점</span></div>
+        <span class="spacer"></span><span id="progress" class="badge"></span><span id="saved" class="muted small" aria-live="polite"></span>
+        <button type="button" id="save">저장</button><button type="button" class="primary" id="submit">제출</button></div>
+      ${u.items.map((it, i) => `<section class="card" data-id="${it.id}">
+        <div class="item-head"><b>${i + 1}.</b><span class="badge">${it.type === 'blank' ? '빈칸' : '서술'}</span><span class="badge">${it.points}점</span><span class="muted small">${it.id}</span></div>
+        ${it.type === 'blank' ? `<p class="prompt">${blankPrompt(it, draft[it.id])}</p>`
+          : `<p class="prompt">${esc(it.prompt)}</p><textarea data-item="${it.id}" maxlength="${it.maxChars}" aria-label="${it.id} 답안">${esc(draft[it.id] || '')}</textarea>
+             <div class="muted small"><span data-count="${it.id}">0</span>자 (공백 제외, 최소 ${it.minChars}자)</div>`}
+      </section>`).join('')}`;
 
-  // ── 순위표 ───────────────────────────────────────────
-  function chart(sb) {
-    const W = 900, H = 300, L = 48, R = 12, T = 12, B = 28;
-    const x0 = sb.start ? Date.parse(sb.start) : Math.min(...sb.series.flatMap((s) => s.points.map((p) => p[0])), sb.now);
-    const xEnd = sb.frozen && sb.freeze ? Date.parse(sb.freeze) : Math.min(sb.now, sb.end ? Date.parse(sb.end) : sb.now);
-    const x1 = Math.max(xEnd, x0 + 60000);
-    const yMax = Math.max(100, ...sb.series.flatMap((s) => s.points.map((p) => p[1])));
-    const X = (t) => L + ((t - x0) / (x1 - x0)) * (W - L - R), Y = (v) => T + (1 - Math.max(0, v) / yMax) * (H - T - B);
-    const grid = [0, 0.25, 0.5, 0.75, 1].map((f) => `<line x1="${L}" x2="${W - R}" y1="${Y(yMax * f)}" y2="${Y(yMax * f)}" class="grid"/><text x="${L - 6}" y="${Y(yMax * f) + 4}" class="ax" text-anchor="end">${Math.round(yMax * f)}</text>`).join('');
-    const ticks = [0, 0.5, 1].map((f) => { const t = x0 + (x1 - x0) * f; return `<text x="${X(t)}" y="${H - 8}" class="ax" text-anchor="${f === 0 ? 'start' : f === 1 ? 'end' : 'middle'}">${new Date(t).toLocaleTimeString('ko-KR', { hour12: false, hour: '2-digit', minute: '2-digit' })}</text>`; }).join('');
-    const lines = sb.series.map((s, i) => {
-      let d = '', prev = null;
-      for (const [t, v] of s.points) { const px = X(Math.max(t, x0)), py = Y(v); d += prev ? ` H${px.toFixed(1)} V${py.toFixed(1)}` : `M${px.toFixed(1)} ${py.toFixed(1)}`; prev = py; }
-      d += ` H${X(x1).toFixed(1)}`;
-      return `<path d="${d}" class="ln c${i}"><title>${esc(s.name)}</title></path>`;
-    }).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="상위 ${sb.series.length}팀 점수 추이">${grid}${ticks}${lines}</svg>
-      <div class="legend">${sb.series.map((s, i) => `<span><i class="sw c${i}"></i>${esc(s.name)}</span>`).join('')}</div>`;
-  }
-  async function viewScoreboard() {
-    const box = document.createElement('div');
-    app.innerHTML = '<h1>순위표</h1>';
-    if (me.config) app.appendChild(phaseBar(me.config));
-    app.appendChild(box);
-    const draw = async () => {
-      const sb = await call('GET', '/api/scoreboard');
-      const myId = me.team && me.team.id;
-      box.innerHTML = `${sb.frozen ? `<p class="badge bad">${fmt(sb.freeze)}부터 순위표가 동결되었습니다. 이후 해결은 대회가 끝난 뒤 공개됩니다.</p>` : ''}
-        <div class="card">${sb.series.length ? chart(sb) : '<p class="muted">아직 해결한 팀이 없습니다.</p>'}</div>
-        <div class="table-wrap"><table><tr><th>순위</th><th>팀</th><th>인원</th><th>해결</th><th>점수</th><th class="hide-sm">마지막 해결</th></tr>
-        ${sb.teams.map((t) => `<tr class="${t.id === myId ? 'mine' : ''}"><td>${t.rank}</td><td>${esc(t.name)}</td><td>${t.members}</td><td>${t.solved}</td><td><b>${t.score}</b></td><td class="hide-sm">${fmt(t.lastAt)}</td></tr>`).join('')}</table></div>
-        <p class="small muted">동점이면 마지막 해결이 빠른 팀이 위. 점수 = 푼 문제의 현재 점수 합 − 힌트 비용. 30초마다 새로 고침.</p>`;
+    const collect = () => {
+      const a = {};
+      for (const it of u.items) {
+        if (it.type === 'blank') { a[it.id] = {}; app.querySelectorAll(`input[data-item="${it.id}"]`).forEach((el) => { a[it.id][el.dataset.blank] = el.value; }); }
+        else a[it.id] = app.querySelector(`textarea[data-item="${it.id}"]`).value;
+      }
+      return a;
     };
-    await draw();
-    timers.push(setInterval(() => draw().catch(() => {}), 30000));
-  }
-
-  // ── 관리자 ───────────────────────────────────────────
-  async function viewOverview() {
-    const o = await call('GET', '/api/admin/overview');
-    const c = o.config;
-    app.innerHTML = `<h1>대회 운영</h1>
-      <div class="row small"><span class="badge">${o.phase === 'before' ? '시작 전' : o.phase === 'ended' ? '종료' : '진행 중'}</span><span>참가자 ${o.counts.users}명 · 팀 ${o.counts.teams} · 해결 ${o.counts.solves} · 제출 ${o.counts.subs}</span></div>
-      <form class="card grid-form" id="cfg"><h2>대회 설정</h2>
-        <label>대회 이름 <input name="title" value="${esc(c.title)}" maxlength="60"></label>
-        <label>시작 <input type="datetime-local" name="start" value="${toLocalInput(c.start)}"></label>
-        <label>순위 동결 <input type="datetime-local" name="freeze" value="${toLocalInput(c.freeze)}"></label>
-        <label>종료 <input type="datetime-local" name="end" value="${toLocalInput(c.end)}"></label>
-        <label>팀 정원 <input type="number" name="teamMax" min="1" max="10" value="${c.teamMax}"></label>
-        <div class="row"><button class="primary" type="submit">저장</button><span class="err small" id="cmsg" role="alert"></span></div></form>
-      <h2>문제별 현황</h2>
-      <div class="table-wrap"><table><tr><th>공개</th><th>문제</th><th>능력단위</th><th>현재 점수</th><th>해결</th><th>제출/오답</th><th>힌트</th><th class="hide-sm">퍼스트 블러드</th></tr>
-      ${o.challenges.map((x) => `<tr class="${x.visible ? '' : 'dim'}"><td><input type="checkbox" data-vis="${x.id}" ${x.visible ? 'checked' : ''} aria-label="${esc(x.id)} 공개"></td>
-        <td><b>${esc(x.id)}</b> ${esc(x.title)} <span class="badge ${DIFF[x.difficulty]}">${x.difficulty}</span></td><td class="small">${esc(x.unit)}</td><td>${x.value}</td><td>${x.solves}</td>
-        <td>${x.attempts} / ${x.wrong}</td><td>${x.unlocks}</td><td class="small hide-sm">${x.firstBlood ? `${esc(x.firstBlood.team)} ${fmt(x.firstBlood.at)}` : '-'}</td></tr>`).join('')}</table></div>
-      <h2>팀</h2>
-      <div class="table-wrap"><table><tr><th>팀</th><th>팀원</th><th>해결</th><th>점수</th></tr>
-      ${o.teams.map((t) => `<tr><td>${esc(t.name)}</td><td class="small">${t.members.map((m) => `${esc(m.nickname)}(${esc(m.sid)})`).join(', ')}</td><td>${t.solved}</td><td>${t.score}</td></tr>`).join('')}</table></div>
-      <h2>여러 팀이 낸 같은 오답 <span class="badge">${o.sharedWrong.length}</span></h2>
-      <p class="small muted">답을 공유했거나 같은 함정에 빠졌다는 단서입니다. 함정이라면 문제 설명을 다듬고, 공유가 의심되면 제출 기록을 확인하세요.</p>
-      ${o.sharedWrong.length ? `<div class="table-wrap"><table><tr><th>문제</th><th>오답</th><th>팀</th></tr>${o.sharedWrong.map((w) => `<tr><td>${esc(w.cid)}</td><td><code>${esc(w.text)}</code></td><td class="small">${w.teams.map(esc).join(', ')}</td></tr>`).join('')}</table></div>` : ''}`;
-    const f = document.getElementById('cfg');
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const iso = (v) => (v ? new Date(v).toISOString() : null);
-      try { await call('PUT', '/api/admin/config', { title: f.title.value, start: iso(f.start.value), freeze: iso(f.freeze.value), end: iso(f.end.value), teamMax: f.teamMax.value }); viewOverview(); }
-      catch (err) { document.getElementById('cmsg').textContent = err.message; }
+    const answered = (a) => u.items.filter((it) => it.type === 'blank' ? Object.values(a[it.id]).every((v) => v.trim()) : a[it.id].trim()).length;
+    const savedEl = document.getElementById('saved');
+    const showSaved = (iso, prefix) => { savedEl.textContent = iso ? `${prefix || '저장됨'} ${new Date(iso).toLocaleTimeString('ko-KR', { hour12: false })}` : '아직 저장 안 됨'; };
+    const refresh = () => {
+      const a = collect();
+      document.getElementById('progress').textContent = `${answered(a)} / ${u.items.length} 답함`;
+      app.querySelectorAll('[data-count]').forEach((el) => { el.textContent = a[el.dataset.count].replace(/\s/g, '').length; });
+    };
+    let dirty = false, saving = false;
+    async function save(prefix) {
+      if (saving) return;
+      saving = true;
+      try { const r = await call('PUT', '/api/drafts/' + unitId, { answers: collect() }); dirty = false; showSaved(r.savedAt, prefix); }
+      catch (e) { savedEl.textContent = '저장 실패: ' + e.message; }
+      finally { saving = false; }
+    }
+    showSaved(u.savedAt, '저장됨');
+    refresh();
+    app.addEventListener('input', onInput);
+    function onInput(e) { if (e.target.dataset.item) { dirty = true; savedEl.textContent = '변경됨 · 30초 안에 자동 저장'; refresh(); } }
+    const timer = setInterval(() => { if (dirty) save('자동 저장'); }, AUTOSAVE_MS);
+    // 탭을 닫을 때도 남은 변경을 보낸다 (keepalive)
+    const onHide = () => {
+      if (!dirty || window.__API__) { if (dirty) save(); return; }
+      fetch('/api/drafts/' + unitId, { method: 'PUT', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers: collect() }) });
+    };
+    window.addEventListener('pagehide', onHide);
+    let submitted = false;
+    cleanup = async () => {
+      clearInterval(timer);
+      window.removeEventListener('pagehide', onHide);
+      app.removeEventListener('input', onInput);
+      if (dirty && !submitted) await save();
+    };
+    document.getElementById('save').addEventListener('click', () => save());
+    document.getElementById('submit').addEventListener('click', async () => {
+      const a = collect();
+      const left = u.items.length - answered(a);
+      if (!confirm(`${left ? `답하지 않은 항목이 ${left}개 있습니다.\n` : ''}제출하면 고칠 수 없습니다. 제출할까요?`)) return;
+      try { await call('POST', '/api/submit/' + unitId, { answers: a }); submitted = true; dirty = false; location.hash = '#/result/' + unitId; }
+      catch (e) { alert(e.message); }
     });
-    app.querySelectorAll('[data-vis]').forEach((cb) => cb.addEventListener('change', async () => { await call('PUT', '/api/admin/challenges/' + cb.dataset.vis, { visible: cb.checked }); viewOverview(); }));
-  }
-  async function viewSubs() {
-    const list = await call('GET', '/api/admin/submissions?limit=300');
-    app.innerHTML = `<h1>제출 기록 <span class="badge">최근 ${list.length}</span></h1>
-      <div class="table-wrap"><table><tr><th>시각</th><th>팀</th><th>제출자</th><th>문제</th><th>결과</th><th>오답 내용</th></tr>
-      ${list.map((s) => `<tr><td class="small">${fmt(s.at)}</td><td>${esc(s.team)}</td><td class="small">${esc(s.nickname)}</td><td>${esc(s.cid)}</td><td>${s.correct ? '<span class="badge ok">정답</span>' : '<span class="badge bad">오답</span>'}</td><td>${s.text ? `<code>${esc(s.text)}</code>` : ''}</td></tr>`).join('')}</table></div>
-      <p class="small muted">정답 플래그는 저장하지 않습니다(해시 비교만).</p>`;
-  }
-  async function viewNcs() {
-    const r = await call('GET', '/api/admin/ncs');
-    app.innerHTML = `<div class="row"><h1>NCS 능력단위 성취</h1><span class="spacer"></span><button type="button" id="csv">CSV 내려받기</button></div>
-      <p class="small muted">칸 = 학생이 직접 푼 문제 / 팀이 푼 문제 / 전체. 능력단위 문제의 절반 이상을 <b>직접</b> 풀면 성취로 표시합니다(과정평가 참고 자료, 기준은 임의).</p>
-      <div class="table-wrap"><table><tr><th>학번</th><th>닉네임</th><th>팀</th>${r.units.map((u) => `<th>${esc(u.name)}</th>`).join('')}<th>성취</th></tr>
-      ${r.rows.map((x) => `<tr><td>${esc(x.sid)}</td><td>${esc(x.nickname)}</td><td class="small">${esc(x.team)}</td>${x.cells.map((c) => `<td class="${c.achieved ? 'ach' : ''}">${c.solved}/${c.teamSolved}/${c.total}</td>`).join('')}<td><b>${x.achievedUnits}</b> / ${r.units.length}</td></tr>`).join('')}</table></div>`;
-    document.getElementById('csv').addEventListener('click', async () => { const res = await raw('GET', '/api/admin/ncs.csv'); download(res.text, res.filename || 'NCS_성취.csv', 'text/csv;charset=utf-8'); });
   }
 
+  // ── 결과·오답 노트 ───────────────────────────────────
+  const ST = { correct: ['정답', 'ok'], partial: ['부분 점수', 'warn'], wrong: ['오답', 'bad'], pending: ['확정 대기', 'warn'] };
+  function refsHtml(r) {
+    const m = r.module, b = r.book;
+    const mod = `학습모듈 「${esc(m.title.replace(/^NCS 학습모듈 /, '').replace(/[「」]/g, ''))}」 p.${m.page}`;
+    const bk = `『${esc(b.title)}』 ${b.chapter}장 ${esc(b.chapterTitle)}${b.page ? ` p.${b.page}` : ''}`;
+    return `<div class="refs"><span>📘 ${m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${mod}</a>` : mod}</span>
+      <span>📗 ${bk}${b.url ? ` · <a href="${esc(b.url)}" target="_blank" rel="noopener">${b.chapter}장 실습 도구 열기 ↗</a>` : ''}</span></div>`;
+  }
+  function resultItem(i) {
+    const [label, cls] = ST[i.status];
+    let body = '';
+    if (i.type === 'blank') {
+      body = `<p class="prompt">${esc(i.prompt).replace(/\{\{(\w+)\}\}/g, (m, id) => { const b = i.blanks.find((x) => x.id === id); return `<b>[${esc(b.given || '무응답')}]</b>`; })}</p>
+        ${i.blanks.map((b) => `<div class="answer-line small">${b.ok ? '✔' : '✘'} ${esc(b.id)}: 내 답 「${esc(b.given || '무응답')}」 · 정답 「<b>${esc(b.answer)}</b>」${b.synonyms.length ? ` <span class="muted">(인정: ${b.synonyms.map(esc).join(', ')})</span>` : ''}</div>`).join('')}`;
+    } else {
+      body = `<p class="prompt">${esc(i.prompt)}</p><div class="small muted">내 답</div><div class="given">${esc(i.given || '(무응답)')}</div>
+        ${i.criteria ? `<table class="small"><tr><th>루브릭</th><th>점수</th></tr>${i.criteria.map((c) => `<tr><td>${esc(c.desc)}</td><td>${c.score} / ${c.points}</td></tr>`).join('')}</table>${i.comment ? `<p class="small">교수 의견: ${esc(i.comment)}</p>` : ''}`
+          : `<p class="small muted">교수가 루브릭으로 확정하면 점수가 나옵니다. 평가 기준: ${i.rubric.map((c) => `${esc(c.desc)}(${c.points})`).join(' · ')}</p>`}
+        <details><summary class="small">모범 답안</summary><div class="given">${esc(i.modelAnswer)}</div></details>`;
+    }
+    return `<section class="card" id="item-${i.id}"><div class="item-head"><b>${i.no}.</b><span class="badge ${cls}">${label}</span>
+      <span class="badge">${i.score == null ? '-' : i.score} / ${i.max}</span><span class="muted small">${i.id}</span></div>
+      ${body}<p class="small">해설: ${esc(i.explain)}</p>${refsHtml(i.refs)}</section>`;
+  }
+  async function viewResult(unitId) {
+    const r = await call('GET', '/api/results/' + encodeURIComponent(unitId));
+    const t = r.totals;
+    const wrong = r.items.filter((i) => r.wrongNote.includes(i.id));
+    app.innerHTML = `<p><a href="#/units">← 능력단위 선택</a></p>
+      <div class="card"><h1>${esc(r.unit.name)} 결과</h1>
+        <div class="row"><span class="score-big">${t.score}</span><span>/ ${t.max}점</span>
+        ${t.pendingMax ? `<span class="badge warn">서술형 ${t.pendingMax}점 교수 확정 대기</span>` : '<span class="badge ok">채점 완료</span>'}
+        <span class="spacer"></span><span class="muted small">제출 ${time(r.submittedAt)}</span></div></div>
+      <h2>오답 노트 <span class="badge">${wrong.length}개</span></h2>
+      <div class="row"><button type="button" id="dl">오답 노트 내려받기(.md)</button>
+        ${wrong.map((i) => `<a href="#/result/${unitId}" data-jump="item-${i.id}" class="small">${i.no}. ${i.id}</a>`).join(' ')}</div>
+      ${wrong.length ? wrong.map(resultItem).join('') : '<p class="muted">틀린 항목이 없습니다.</p>'}
+      <h2>전체 항목</h2>${r.items.filter((i) => !r.wrongNote.includes(i.id)).map(resultItem).join('')}`;
+    document.getElementById('dl').addEventListener('click', async () => {
+      const res = await raw('GET', `/api/results/${unitId}/note.md`);
+      download(res.text, res.filename || `오답노트_${unitId}.md`);
+    });
+    app.querySelectorAll('[data-jump]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); document.getElementById(a.dataset.jump).scrollIntoView({ behavior: 'smooth' }); }));
+  }
+
+  // ── 교수: 채점 대기·제출 목록 ────────────────────────
+  async function profTabs(active) {
+    const units = await call('GET', '/api/prof/units');
+    return { units, html: `<div class="tabs"><a href="#/prof" class="${active === 'home' ? 'on' : ''}">채점 대기·제출</a>${units.map((u) => `<a href="#/prof/stats/${u.id}" class="${active === u.id ? 'on' : ''}">정답률: ${esc(u.name)}</a>`).join('')}</div>` };
+  }
+  async function viewProfHome() {
+    const [{ html }, subs] = await Promise.all([profTabs('home'), call('GET', '/api/prof/submissions')]);
+    const pending = subs.filter((s) => s.status === 'pending');
+    const row = (s) => `<tr><td>${esc(s.id)}</td><td>${esc(s.sid)}</td><td>${esc(s.unitName)}</td><td class="hide-sm">${time(s.submittedAt)}</td>
+      <td>${s.total.score} / ${s.total.max}${s.total.pendingMax ? ` <span class="muted">(+${s.total.pendingMax} 대기)</span>` : ''}</td>
+      <td>${s.status === 'pending' ? `<a class="btn primary" href="#/prof/grade/${s.id}">채점 (${s.pending.length})</a>` : `<a href="#/prof/grade/${s.id}">보기</a>`}</td></tr>`;
+    const head = '<tr><th>제출</th><th>학번</th><th>능력단위</th><th class="hide-sm">제출 시각</th><th>점수</th><th></th></tr>';
+    app.innerHTML = `<h1>교수 화면</h1>${html}
+      <h2>서술형 채점 대기 <span class="badge ${pending.length ? 'warn' : 'ok'}">${pending.length}건</span></h2>
+      ${pending.length ? `<div class="table-wrap"><table>${head}${pending.map(row).join('')}</table></div>` : '<p class="muted">대기 중인 제출이 없습니다.</p>'}
+      <div class="row"><h2>전체 제출 <span class="badge">${subs.length}건</span></h2><span class="spacer"></span><button type="button" id="csv">점수 CSV</button></div>
+      <div class="table-wrap"><table>${head}${subs.slice().reverse().map(row).join('')}</table></div>`;
+    document.getElementById('csv').addEventListener('click', async () => { const r = await raw('GET', '/api/prof/scores.csv'); download(r.text, r.filename || '점수.csv', 'text/csv;charset=utf-8'); });
+  }
+
+  // ── 교수: 서술형 채점 ────────────────────────────────
+  function highlight(text, words) {
+    let h = esc(text);
+    const ws = [...new Set(words.filter(Boolean))].sort((a, b) => b.length - a.length);
+    for (const w of ws) {
+      const re = new RegExp(esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      h = h.replace(re, (m) => `\u0001${m}\u0002`);
+    }
+    return h.replace(/\u0001/g, '<mark>').replace(/\u0002/g, '</mark>');
+  }
+  async function viewGrade(id) {
+    const s = await call('GET', '/api/prof/submissions/' + encodeURIComponent(id));
+    app.innerHTML = `<p><a href="#/prof">← 채점 대기 목록</a></p>
+      <div class="card"><h1>${esc(s.id)} · 학번 ${esc(s.sid)} · ${esc(s.unitName)}</h1>
+      <div class="row small"><span>제출 ${time(s.submittedAt)}</span><span>빈칸형 자동 채점 ${s.blanks.reduce((a, b) => a + b.score, 0)} / ${s.blanks.reduce((a, b) => a + b.max, 0)}</span>
+      <span class="badge ${s.status === 'final' ? 'ok' : 'warn'}">${s.status === 'final' ? '채점 완료' : `서술형 ${s.pending.length}개 대기`}</span></div></div>
+      ${s.essays.map((e) => {
+        const d = e.draft;
+        const words = d.criteria.flatMap((c) => c.groups.map((g) => g.hit));
+        return `<form class="card crit" data-item="${e.id}">
+          <div class="item-head"><b>${esc(e.id)}</b><span class="badge">${e.max}점</span>${e.final ? `<span class="badge ok">확정 ${e.final.score}점</span>` : '<span class="badge warn">미확정</span>'}
+            <span class="badge">초안 ${d.draft}점</span>${d.short ? '<span class="badge bad">최소 글자 수 미달</span>' : ''}</div>
+          <p class="prompt">${esc(e.prompt)}</p>
+          <div class="small muted">학생 답안 (${d.chars}자) — 초안이 찾은 키워드 표시</div>
+          <div class="given">${highlight(e.answer || '(무응답)', words)}</div>
+          <table><tr><th>루브릭 기준</th><th>찾은 키워드</th><th>초안</th><th>확정</th></tr>
+          ${d.criteria.map((c) => `<tr><td>${esc(c.desc)}</td>
+            <td class="small">${c.groups.map((g) => g.hit ? `<mark>${esc(g.hit)}</mark>` : `<span class="muted">✘ ${esc(g.alts.slice(0, 3).join('/'))}…</span>`).join(' · ')}</td>
+            <td>${c.score} / ${c.points}</td>
+            <td><input type="number" name="${c.id}" min="0" max="${c.points}" step="0.5" required value="${e.final ? e.final.criteria[c.id] : c.score}" aria-label="${esc(c.desc)} 확정 점수"> / ${c.points}</td></tr>`).join('')}
+          </table>
+          <label class="small" for="cm-${e.id}">학생에게 보일 의견</label>
+          <textarea id="cm-${e.id}" name="comment" maxlength="500" class="short">${esc(e.final ? e.final.comment : '')}</textarea>
+          <details class="small"><summary>모범 답안</summary><div class="given">${esc(e.modelAnswer)}</div></details>
+          <div class="row"><span class="small">합계 <b data-sum>0</b> / ${e.max}</span><span class="spacer"></span><span class="small muted" data-msg role="status"></span>
+            <button type="submit" class="primary">${e.final ? '다시 확정' : '확정'}</button></div></form>`;
+      }).join('')}`;
+    app.querySelectorAll('form.crit').forEach((f) => {
+      const sum = () => { f.querySelector('[data-sum]').textContent = [...f.querySelectorAll('input[type=number]')].reduce((a, i) => a + (Number(i.value) || 0), 0); };
+      sum(); f.addEventListener('input', sum);
+      f.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const scores = {};
+        f.querySelectorAll('input[type=number]').forEach((i) => { scores[i.name] = Number(i.value); });
+        try {
+          await call('POST', `/api/prof/submissions/${id}/confirm`, { itemId: f.dataset.item, scores, comment: f.comment.value });
+          await viewGrade(id);
+          const next = app.querySelector('.badge.warn') && app.querySelector('form.crit .badge.warn');
+          (next ? next.closest('form') : app).scrollIntoView({ behavior: 'smooth' });
+        } catch (e) { f.querySelector('[data-msg]').textContent = e.message; }
+      });
+    });
+  }
+
+  // ── 교수: 항목별 정답률 ──────────────────────────────
+  async function viewStats(unitId) {
+    const { units, html } = await profTabs(unitId);
+    if (!unitId) { location.replace('#/prof/stats/' + units[0].id); return; }
+    const st = await call('GET', '/api/prof/stats/' + encodeURIComponent(unitId));
+    const opt = { threshold: 0.6, minN: 3 };
+    try { Object.assign(opt, JSON.parse(localStorage.getItem('stats-opt') || '{}')); } catch (e) { /* 저장소 없음 */ }
+    app.innerHTML = `<h1>항목별 정답률</h1>${html}
+      <div class="card row small">
+        <label>정답률 기준 <input id="th" type="number" min="0" max="100" step="5" class="w5" value="${Math.round(opt.threshold * 100)}">% 미만</label>
+        <label>최소 응답 <input id="mn" type="number" min="1" step="1" class="w4" value="${opt.minN}">건</label>
+        <label>학기 <input id="sem" class="w9" value="${esc(nextSemester())}"></label>
+        <span class="spacer"></span><button type="button" id="mk" class="primary">SPEC.md 반영안 만들기</button></div>
+      <p class="muted small">${esc(st.unit.name)} · 제출 ${st.submissions}건 · 정답률 = 항목 득점/배점의 평균(서술형은 확정분만) · 변별도 = 상위 27%(${st.groupSize}명)와 하위 27% 정답률 차 · 붉은 행은 기준 미달</p>
+      <div class="table-wrap"><table id="tbl"></table></div>
+      <div id="spec"></div>`;
+    const draw = () => {
+      const th = Number(document.getElementById('th').value) / 100, mn = Number(document.getElementById('mn').value);
+      try { localStorage.setItem('stats-opt', JSON.stringify({ threshold: th, minN: mn })); } catch (e) { /* 무시 */ }
+      document.getElementById('tbl').innerHTML = `<tr><th>#</th><th>항목</th><th>응답</th><th>정답률</th><th>변별도</th><th>관찰</th><th class="hide-sm">복습 위치</th></tr>
+        ${st.items.map((it) => {
+          const low = it.n >= mn && it.rate != null && it.rate < th;
+          const obs = it.type === 'blank'
+            ? it.blanks.map((b) => `<div>${esc(b.id)} ${pct(b.rate)}${b.topWrong.length ? ` · 오답 ${b.topWrong.map((w) => `「${esc(w.text)}」×${w.count}`).join(' ')}` : ''}</div>`).join('')
+            : it.criteria.map((c) => `<div>${esc(c.desc)} ${pct(c.rate)}</div>`).join('') + (it.draftGap != null ? `<div class="muted">초안↔확정 평균 차 ${it.draftGap.toFixed(1)}점</div>` : '');
+          const D = it.discrimination;
+          return `<tr class="${low ? 'low' : ''}"><td>${it.no}</td><td><b>${esc(it.id)}</b> <span class="badge">${it.type === 'blank' ? '빈칸' : '서술'}</span><div class="small muted">${esc(it.prompt.replace(/\{\{\w+\}\}/g, '(  )').slice(0, 60))}…</div></td>
+            <td>${it.n}${it.pending ? `<div class="small muted">+${it.pending} 대기</div>` : ''}</td>
+            <td><b>${pct(it.rate)}</b>${bar(it.rate, th)}</td>
+            <td>${D == null ? '-' : `${D.toFixed(2)}${D < 0.2 ? ' <span class="badge bad">낮음</span>' : ''}`}</td>
+            <td class="small">${obs}</td><td class="small hide-sm">p.${it.refs.module.page}<br>${it.refs.book.chapter}장</td></tr>`;
+        }).join('')}`;
+      setBars(document.getElementById('tbl'));
+    };
+    draw();
+    document.getElementById('th').addEventListener('input', draw);
+    document.getElementById('mn').addEventListener('input', draw);
+    const spec = async (write) => {
+      const body = { threshold: Number(document.getElementById('th').value) / 100, minN: Number(document.getElementById('mn').value), semester: document.getElementById('sem').value, write };
+      const r = await call('POST', '/api/prof/spec', body);
+      const box = document.getElementById('spec');
+      box.innerHTML = `<h2>SPEC.md 반영안 <span class="badge ${r.count ? 'warn' : 'ok'}">${r.count}개 항목 (전체 능력단위)</span></h2>
+        ${r.written ? `<p class="badge ok">${esc(r.path)}에 반영했습니다 (자동 생성 구역만 교체)</p>` : ''}
+        <div class="row">${r.canWrite ? '<button type="button" id="wr" class="primary">SPEC.md에 쓰기</button>' : '<span class="small muted">데모에서는 파일에 쓰지 않고 내려받기만 합니다.</span>'}
+        <button type="button" id="dlspec">내려받기</button></div><pre class="md">${esc(r.markdown)}</pre>`;
+      const wr = document.getElementById('wr');
+      if (wr) wr.addEventListener('click', () => spec(true));
+      document.getElementById('dlspec').addEventListener('click', () => download(r.markdown, 'SPEC_반영안.md'));
+      box.scrollIntoView({ behavior: 'smooth' });
+    };
+    document.getElementById('mk').addEventListener('click', () => spec(false).catch((e) => alert(e.message)));
+  }
+  function nextSemester() {
+    const d = new Date(), y = d.getFullYear(), m = d.getMonth() + 1;
+    return m <= 6 ? `${y}학년도 2학기` : `${y + 1}학년도 1학기`;
+  }
+
+  // ── 시작 ─────────────────────────────────────────────
   (async function start() {
     if (window.DEMO) {
       const b = document.getElementById('demo-banner');
       b.hidden = false;
-      b.innerHTML = '데모 모드: 서버 없이 브라우저 안에서 같은 대회 로직이 돕니다(실제 운영은 <code>node server.js</code>, 플래그는 해시로만 저장). 학번 아무거나(숫자 8~10자리) · 관리자 비밀번호 <b>demo</b> · 가상 8팀이 진행 중인 대회 <button type="button" id="reset">데모 초기화</button>';
+      b.innerHTML = '데모 모드: 서버 없이 브라우저 안에서 13장 종합 점검 + 14장 CTF 로직이 돕니다(실제 운영은 <code>node server.js</code>). 학번 아무거나(숫자 8~10자리) · 교수 비밀번호 <b>demo</b> · 가상 학생 24명, CTF 6팀 <button type="button" id="reset">데모 초기화</button>';
       document.getElementById('reset').addEventListener('click', () => { window.__DEMO_RESET__(); location.hash = '#/login'; location.reload(); });
     }
     try { me = await call('GET', '/api/me'); } catch (e) { me = { role: null }; }
+    renderWho();
     route();
   })();
 })();

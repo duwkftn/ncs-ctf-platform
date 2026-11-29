@@ -1,2 +1,0 @@
-# crontab -l -u www-data
-*/10 * * * * /usr/bin/php /var/www/html/cron/cleanup.php

@@ -1,19 +1,22 @@
-// NCS CTF 플랫폼 서버 — 의존성 없이 node 내장 모듈만 사용
-// 실행: node server.js   (환경 변수: PORT, HOST, ADMIN_PASSWORD, DATA_DIR)
+// 종합 점검 서버 + CTF (14장) — 13장 서버를 그대로 이어 쓰고 /api/ctf 를 붙였다. 의존성 없이 node 내장 모듈만 사용
+// 실행: node server.js   (환경 변수: PORT, HOST, PROF_PASSWORD, DATA_DIR, SPEC_PATH)
 'use strict';
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { loadBank } = require('./lib/bank');
-const { createCore, emptyDb } = require('./lib/core');
-const { createApi } = require('./lib/api');
+const { loadBank } = require('./lib/assessment/bank');
+const { createCore, emptyDb } = require('./lib/assessment/core');
+const { createApi } = require('./lib/assessment/api');
+const { createCtf } = require('./lib/ctf/core');
+const { createCtfApi } = require('./lib/ctf/api');
 
 const ROOT = __dirname;
 const STATIC = {
   '/': ['public/index.html', 'text/html; charset=utf-8'],
   '/index.html': ['public/index.html', 'text/html; charset=utf-8'],
   '/app.js': ['public/app.js', 'text/javascript; charset=utf-8'],
+  '/ctf.js': ['public/ctf.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['public/style.css', 'text/css; charset=utf-8']
 };
 const SECURITY_HEADERS = {
@@ -24,37 +27,54 @@ const SECURITY_HEADERS = {
 };
 const SESSION_TTL = 8 * 3600 * 1000;
 const BODY_LIMIT = 64 * 1024;
+const EVIDENCE_LIMIT = 1536 * 1024; // 증거 이미지 업로드(base64) 경로만 [임의]
 
 function createServer(opts) {
   opts = opts || {};
   const dataDir = opts.dataDir || process.env.DATA_DIR || path.join(ROOT, 'data');
+  const specPath = opts.specPath || process.env.SPEC_PATH || path.join(ROOT, 'SPEC.md');
   const log = opts.log || console.log;
   fs.mkdirSync(dataDir, { recursive: true });
 
   const bank = loadBank(ROOT);
   if (bank.errors.length) throw new Error('문항 파일 오류:\n' + bank.errors.join('\n'));
-  const core = createCore(bank, { random: () => crypto.randomInt(0, 1 << 30) / (1 << 30) });
+  const core = createCore(bank);
 
   const dbPath = path.join(dataDir, 'db.json');
-  const db = fs.existsSync(dbPath) ? JSON.parse(fs.readFileSync(dbPath, 'utf8')) : emptyDb(JSON.parse(fs.readFileSync(path.join(ROOT, 'ctf.json'), 'utf8')));
+  const db = fs.existsSync(dbPath) ? JSON.parse(fs.readFileSync(dbPath, 'utf8')) : emptyDb();
+  const challenges = fs.readdirSync(path.join(ROOT, 'challenges')).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(fs.readFileSync(path.join(ROOT, 'challenges', f), 'utf8')));
+  const ctf = createCtf({ book: bank.book, challenges, random: () => crypto.randomInt(0, 1 << 30) / (1 << 30) });
+  ctf.ensure(db);
+  const evDir = path.join(dataDir, 'evidence');
+  fs.mkdirSync(evDir, { recursive: true });
   const persist = () => { const tmp = dbPath + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, dbPath); };
 
-  // 참가 명단(선택): data/roster.txt 한 줄에 학번 하나("학번,이름"도 가능). 없으면 형식만 검사.
+  // 수강생 명단(선택): data/roster.txt 한 줄에 학번 하나("학번,이름"도 가능). 없으면 형식만 검사.
   const rosterPath = path.join(dataDir, 'roster.txt');
   const roster = fs.existsSync(rosterPath)
     ? new Set(fs.readFileSync(rosterPath, 'utf8').split(/\r?\n/).map((l) => l.split(',')[0].trim()).filter(Boolean))
     : null;
 
-  let password = opts.password || process.env.ADMIN_PASSWORD;
-  if (!password) { password = crypto.randomBytes(9).toString('base64url'); log(`[안내] ADMIN_PASSWORD가 없어 임시 관리자 비밀번호를 만들었습니다: ${password}`); }
+  let password = opts.password || process.env.PROF_PASSWORD;
+  if (!password) { password = crypto.randomBytes(9).toString('base64url'); log(`[안내] PROF_PASSWORD가 없어 임시 교수 비밀번호를 만들었습니다: ${password}`); }
   const pwHash = crypto.createHash('sha256').update(password).digest();
   const checkPassword = (pw) => crypto.timingSafeEqual(crypto.createHash('sha256').update(pw).digest(), pwHash);
 
   const api = createApi(core, {
     isEnrolled: (sid) => !roster || roster.has(sid),
     checkPassword,
-    readFile: bank.readFile,
+    canWriteSpec: true,
+    writeSpec: (md) => {
+      const old = fs.existsSync(specPath) ? fs.readFileSync(specPath, 'utf8') : '# SPEC\n';
+      fs.writeFileSync(specPath, core.applySpec(old, md));
+      return { written: true, path: path.basename(specPath) };
+    },
     persist
+  });
+  const ctfApi = createCtfApi(ctf, {
+    persist,
+    saveEvidence: (id, b64) => fs.writeFileSync(path.join(evDir, id + '.bin'), Buffer.from(b64, 'base64')),
+    readEvidence: (id) => { const f = path.join(evDir, id.replace(/[^\w]/g, '') + '.bin'); return fs.existsSync(f) ? { base64: fs.readFileSync(f).toString('base64') } : null; }
   });
 
   const sessions = new Map();
@@ -66,11 +86,12 @@ function createServer(opts) {
     res.end(body);
   }
 
-  function readBody(req) {
+  function readBody(req, limit) {
     return new Promise((resolve, reject) => {
       let size = 0; const chunks = [];
-      req.on('data', (c) => { size += c.length; if (size > BODY_LIMIT) { reject(Object.assign(new Error('요청이 너무 큽니다'), { status: 413 })); req.destroy(); } else chunks.push(c); });
-      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      // 한도를 넘으면 나머지는 버리고 끝까지 읽은 뒤 413을 보낸다(클라이언트가 응답을 받도록). 4배를 넘으면 연결을 끊는다.
+      req.on('data', (c) => { size += c.length; if (size > limit * 4) req.destroy(); else if (size <= limit) chunks.push(c); });
+      req.on('end', () => (size > limit ? reject(Object.assign(new Error('요청이 너무 큽니다'), { status: 413 })) : resolve(Buffer.concat(chunks).toString('utf8'))));
       req.on('error', reject);
     });
   }
@@ -93,7 +114,7 @@ function createServer(opts) {
         let originHost = null;
         try { originHost = origin ? new URL(origin).host : null; } catch { originHost = '?'; }
         if (origin && originHost !== req.headers.host) return send(res, 403, JSON.stringify({ error: '출처가 다릅니다' }), 'application/json');
-        const raw = await readBody(req);
+        const raw = await readBody(req, p.endsWith('/evidence') ? EVIDENCE_LIMIT : BODY_LIMIT);
         try { body = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, JSON.stringify({ error: 'JSON 형식 오류' }), 'application/json'); }
       }
 
@@ -117,8 +138,12 @@ function createServer(opts) {
         },
         logout() { if (token) sessions.delete(token); setCookie.push('sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); }
       };
-      const r = api.handle(ctx, req.method, p);
+      const r = p.startsWith('/api/ctf/') ? (ctfApi.handle(ctx, req.method, p) || { status: 404, json: { error: '없는 경로입니다' } }) : api.handle(ctx, req.method, p);
       const extra = setCookie.length ? { 'Set-Cookie': setCookie } : {};
+      if (r.binary != null) {
+        // 올린 이미지는 문서로 해석되지 않게: 형식 고정 + 샌드박스
+        return send(res, r.status, Buffer.from(r.binary, 'base64'), r.type, Object.assign(extra, { 'Content-Security-Policy': "sandbox; default-src 'none'", 'Content-Disposition': 'inline' }));
+      }
       if (r.text != null) {
         if (r.filename) extra['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(r.filename)}`;
         return send(res, r.status, r.text, r.type, extra);
@@ -131,7 +156,7 @@ function createServer(opts) {
     }
   });
 
-  return { server, db, core, password };
+  return { server, db, core, ctf, password };
 }
 
 module.exports = { createServer };
@@ -141,7 +166,7 @@ if (require.main === module) {
   const host = process.env.HOST || '127.0.0.1';
   const { server, core } = createServer();
   server.listen(port, host, () => {
-    console.log(`NCS CTF 서버: http://${host}:${port}/  (능력단위 ${core.bank.units.length}개, 문제 ${core.bank.units.reduce((a, u) => a + u.challenges.length, 0)}개)`);
-    console.log('관리자 화면: 같은 주소에서 [관리자]');
+    console.log(`종합 점검 서버 + CTF: http://${host}:${port}/  (능력단위 ${core.bank.units.length}개, 항목 ${core.bank.units.reduce((a, u) => a + u.items.length, 0)}개)`);
+    console.log('교수 화면: 같은 주소에서 [교수 로그인]');
   });
 }

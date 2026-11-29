@@ -1,17 +1,15 @@
 {
   "name": "ncs-ctf-platform",
-  "version": "1.0.0",
-  "description": "NCS 능력단위별 CTF 대회 플랫폼: 팀 참가, 해시 플래그, 동적 점수, 힌트, 순위 동결, NCS 성취 보고서",
+  "version": "2.0.0",
+  "description": "13장 종합 점검 서버를 이어 쓴 CTF: 팀별 동적 플래그, 결함 제보함, 수정·재확인, 공격·보고·방어 점수",
   "main": "server.js",
   "private": true,
   "engines": { "node": ">=18" },
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/*.test.js",
-    "gen": "node scripts/gen-challenges.js",
     "build:demo": "node scripts/build-demo.js",
-    "smoke": "node scripts/smoke-edge.js",
-    "samples": "node scripts/make-samples.js"
+    "smoke": "node scripts/smoke-edge.js"
   },
   "license": "MIT"
 }
