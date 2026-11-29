@@ -18,6 +18,6 @@
     "12": { "title": "패치·변경관리 시뮬레이터", "page": 151, "url": "https://duwkftn.github.io/patch-change-sim/" },
     "13": { "title": "개념 종합 점검 서버", "page": 166, "url": "https://duwkftn.github.io/ncs-assessment-server/" },
     "14": { "title": "NCS CTF 플랫폼", "page": 178, "url": "https://duwkftn.github.io/ncs-ctf-platform/" },
-    "15": { "title": "탐지 룰 배틀과 최종 대회", "page": 190, "url": null }
+    "15": { "title": "탐지 룰 배틀과 최종 대회", "page": 190, "url": "https://duwkftn.github.io/detection-rule-battle/" }
   }
 }
