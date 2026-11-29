@@ -1,0 +1,63 @@
+{
+  "id": "sys",
+  "name": "시스템 보안 운영",
+  "order": 1,
+  "challenges": [
+    {
+      "id": "SYS-1",
+      "title": "기준선에 없던 SetUID",
+      "difficulty": "쉬움",
+      "points": {
+        "initial": 200,
+        "minimum": 100,
+        "decay": 10
+      },
+      "chapter": 2,
+      "criteria": "불필요한 특수 권한 파일을 식별할 수 있다",
+      "description": "3월에 만든 SetUID 기준선과 11월 정기 점검 결과가 있다. 기준선에 없던 SetUID 파일이 하나 생겼다.\n\n플래그 형식: `NCS{파일 전체 경로}`",
+      "files": [
+        "suid_baseline_2026-03.txt",
+        "suid_now_2026-11-19.txt"
+      ],
+      "flag": {
+        "hash": "d13deac160c27d2339278cc6984c55fe91d97e3f99b22576d2250a7c23a8580e",
+        "caseInsensitive": false
+      },
+      "hints": [
+        {
+          "id": "h1",
+          "text": "두 목록을 줄 단위로 비교해 보자. diff나 comm 명령을 쓰면 빠르다.",
+          "cost": 20
+        }
+      ]
+    },
+    {
+      "id": "SYS-2",
+      "title": "소금 없는 비밀번호",
+      "difficulty": "보통",
+      "points": {
+        "initial": 300,
+        "minimum": 150,
+        "decay": 10
+      },
+      "chapter": 1,
+      "criteria": "비밀번호 저장 방식의 취약점을 설명하고 점검할 수 있다",
+      "description": "사내 앱의 사용자 표가 유출되었다. 비밀번호는 솔트 없이 SHA-256으로만 저장되어 있다. 함께 받은 사전(wordlist)으로 **admin** 계정의 비밀번호를 찾아라.\n\n플래그 형식: `NCS{비밀번호}`",
+      "files": [
+        "app_users.csv",
+        "wordlist.txt"
+      ],
+      "flag": {
+        "hash": "aa4d01ee06e87de19654f9678c794e8a7fa798cd805e80705ba4b780cab89eca",
+        "caseInsensitive": false
+      },
+      "hints": [
+        {
+          "id": "h1",
+          "text": "사전의 단어마다 sha256을 계산해 admin의 해시와 비교한다. 예: `while read w; do printf %s \"$w\" | sha256sum; done < wordlist.txt`",
+          "cost": 30
+        }
+      ]
+    }
+  ]
+}

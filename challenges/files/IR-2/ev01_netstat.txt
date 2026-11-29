@@ -1,0 +1,5 @@
+Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name
+tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      812/sshd
+tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      1044/nginx
+tcp        0     36 10.10.1.20:22           10.30.5.10:51022        ESTABLISHED 30211/sshd
+tcp        0      0 10.10.1.20:43188        203.0.113.45:4444       ESTABLISHED 30877/sh

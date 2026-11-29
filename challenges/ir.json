@@ -1,0 +1,66 @@
+{
+  "id": "ir",
+  "name": "침해사고 대응",
+  "order": 4,
+  "challenges": [
+    {
+      "id": "IR-1",
+      "title": "업로드 폴더의 손님",
+      "difficulty": "보통",
+      "points": {
+        "initial": 300,
+        "minimum": 150,
+        "decay": 10
+      },
+      "chapter": 11,
+      "criteria": "웹 로그로 침해 경로와 공격자 행위를 재구성할 수 있다",
+      "description": "게시판 서버에 웹셸이 올라왔다는 신고가 들어왔다. 접근 로그에서 **웹셸 경로**와 공격자가 웹셸로 **처음 실행한 명령**을 찾아라.\n\n플래그 형식: `NCS{웹셸경로_첫명령}` 예) `NCS{/a/b.php_ls}`",
+      "files": [
+        "access_2026-11-18.log"
+      ],
+      "flag": {
+        "hash": "b6c20981208ca1a102a6ff9a701005000a2f3a41c0e39682b333a5ff2b3a9c1c",
+        "caseInsensitive": false
+      },
+      "hints": [
+        {
+          "id": "h1",
+          "text": "업로드(POST) 직후 같은 출발지가 무엇을 요청했는지 따라가 보자. 이미지 폴더에 .php가 있다면?",
+          "cost": 30
+        }
+      ]
+    },
+    {
+      "id": "IR-2",
+      "title": "바뀐 증거",
+      "difficulty": "쉬움",
+      "points": {
+        "initial": 200,
+        "minimum": 100,
+        "decay": 10
+      },
+      "chapter": 11,
+      "criteria": "수집한 증거의 무결성을 검증할 수 있다",
+      "description": "침해 서버에서 수집한 증거 5개와 수집 당시의 해시 목록이 있다. 보관 중에 **내용이 바뀐 증거 파일**을 찾아라.\n\n플래그 형식: `NCS{파일명}`",
+      "files": [
+        "evidence_manifest.txt",
+        "ev01_netstat.txt",
+        "ev02_ps.txt",
+        "ev03_crontab.txt",
+        "ev04_last.txt",
+        "ev05_hosts.txt"
+      ],
+      "flag": {
+        "hash": "a8df8a2f022a2fde58c622a71bf592855d4339def2a3254c6401d037175e6a27",
+        "caseInsensitive": false
+      },
+      "hints": [
+        {
+          "id": "h1",
+          "text": "`sha256sum ev0*.txt` 결과를 목록과 비교하자. 줄바꿈 하나만 바뀌어도 해시가 달라진다.",
+          "cost": 20
+        }
+      ]
+    }
+  ]
+}

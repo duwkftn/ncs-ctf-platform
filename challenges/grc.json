@@ -1,0 +1,63 @@
+{
+  "id": "grc",
+  "name": "정보보호 위험 관리",
+  "order": 6,
+  "challenges": [
+    {
+      "id": "GRC-1",
+      "title": "가장 위험한 자산",
+      "difficulty": "쉬움",
+      "points": {
+        "initial": 200,
+        "minimum": 100,
+        "decay": 10
+      },
+      "chapter": 9,
+      "criteria": "자산·위협·취약성으로 위험도를 산정할 수 있다",
+      "description": "자산 10개의 가치·위협·취약성 점수가 있다. 위험도 = 가치 × 위협 × 취약성. **위험도가 가장 높은 자산 ID**, 그 **위험도**, 그리고 **DoA(12)를 넘는 자산 수**를 구하라.\n\n플래그 형식: `NCS{자산ID_위험도_초과자산수}`",
+      "files": [
+        "assets.csv",
+        "위험평가_기준.txt"
+      ],
+      "flag": {
+        "hash": "b57b6fd75ff798424450aafa03552ee9795a4376414ab49b017dc4fc986d328f",
+        "caseInsensitive": false
+      },
+      "hints": [
+        {
+          "id": "h1",
+          "text": "\"넘는다\"는 초과(>)다. 12와 같은 자산은 세지 않는다.",
+          "cost": 20
+        }
+      ]
+    },
+    {
+      "id": "GRC-2",
+      "title": "3-2-1 백업 점검",
+      "difficulty": "보통",
+      "points": {
+        "initial": 300,
+        "minimum": 150,
+        "decay": 10
+      },
+      "chapter": 12,
+      "criteria": "백업 정책의 준수 여부를 점검할 수 있다",
+      "description": "백업 대장을 3-2-1 원칙으로 점검해 **지키지 못한 항목**을 모두 찾아라.\n\n플래그 형식: ID 오름차순으로 `NCS{BK-0x_BK-0y_...}`",
+      "files": [
+        "backup_inventory.csv",
+        "백업정책_발췌.txt"
+      ],
+      "flag": {
+        "hash": "f88db61e1d03e10e19d43c56c3962f6ffe75ff46c63fe8f5cf06927a3ed56080",
+        "caseInsensitive": false
+      },
+      "hints": [
+        {
+          "id": "h1",
+          "text": "세 조건(사본 3개, 매체 2종, 오프사이트 1개)을 항목마다 따로 확인하자.",
+          "cost": 30
+        }
+      ]
+    }
+  ]
+}

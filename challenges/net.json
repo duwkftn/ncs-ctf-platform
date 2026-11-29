@@ -1,0 +1,67 @@
+{
+  "id": "net",
+  "name": "네트워크 보안 운영",
+  "order": 2,
+  "challenges": [
+    {
+      "id": "NET-1",
+      "title": "패킷 길찾기: 사라진 HTTPS",
+      "difficulty": "보통",
+      "points": {
+        "initial": 300,
+        "minimum": 150,
+        "decay": 10
+      },
+      "chapter": 3,
+      "criteria": "방화벽 정책의 이상(섀도잉·중복)을 찾아 조치할 수 있다",
+      "description": "외부에서 DMZ 웹 서버(10.10.1.20:443)로 접속이 안 된다는 문의가 들어왔다. 정책표에서 ① R09를 **가리는 규칙**과 ② 지워도 동작이 바뀌지 않는 **중복 규칙**을 찾아라.\n\n플래그 형식: `NCS{가리는규칙_중복규칙}` 예) `NCS{R01_R02}`",
+      "files": [
+        "fw_policy.csv",
+        "장애_문의.txt"
+      ],
+      "flag": {
+        "hash": "c737a1e3050b90d1bf12fe44fabfec93c9577b60b0a10b9034f1a87386d6b9bf",
+        "caseInsensitive": false
+      },
+      "hints": [
+        {
+          "id": "h1",
+          "text": "외부(any) → 10.10.1.20:443 패킷을 R01부터 차례로 대 보자. 처음 일치하는 규칙이 판정을 내린다.",
+          "cost": 30
+        },
+        {
+          "id": "h2",
+          "text": "중복 규칙: 위의 어떤 규칙이 이미 같은 트래픽을 같은 동작으로 처리하고 있다. R02를 보자.",
+          "cost": 30
+        }
+      ]
+    },
+    {
+      "id": "NET-2",
+      "title": "포트 스캔의 흔적",
+      "difficulty": "쉬움",
+      "points": {
+        "initial": 200,
+        "minimum": 100,
+        "decay": 10
+      },
+      "chapter": 7,
+      "criteria": "네트워크 보안 장비 로그로 이상 접근을 탐지할 수 있다",
+      "description": "방화벽 로그 한 시간 분량이다. 짧은 시간에 여러 포트를 두드린 출발지를 찾고, 그 출발지가 건드린 **서로 다른 목적지 포트 수**를 세어라.\n\n플래그 형식: `NCS{출발지IP_포트수}`",
+      "files": [
+        "fw_traffic_2026-11-18_13h.log"
+      ],
+      "flag": {
+        "hash": "15c60516478a857d0bf992f2434c1bb3efe3dce7cebf3a6e5db651ec65fba39d",
+        "caseInsensitive": false
+      },
+      "hints": [
+        {
+          "id": "h1",
+          "text": "출발지별로 서로 다른 dpt 개수를 세 보자. `awk`로 src와 dpt만 뽑아 sort -u 후 출발지별로 센다.",
+          "cost": 20
+        }
+      ]
+    }
+  ]
+}
